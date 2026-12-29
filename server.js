@@ -43,12 +43,36 @@ const server = http.createServer((req, res) => {
   let urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
   if (urlPath === '/healthz') { res.writeHead(200); return res.end('ok'); }
   if (urlPath === '/') urlPath = '/index.html';
-  const filePath = path.join(__dirname, 'public', path.normalize(urlPath));
-  if (!filePath.startsWith(path.join(__dirname, 'public'))) {
+  const publicDir = path.join(__dirname, 'public');
+  const filePath = path.join(publicDir, path.normalize(urlPath));
+  if (!filePath.startsWith(publicDir)) {
     res.writeHead(403); return res.end('forbidden');
   }
   fs.readFile(filePath, (err, data) => {
-    if (err) { res.writeHead(404); return res.end('not found'); }
+    if (err) {
+      // 업로드 과정에서 public 폴더가 풀려 파일이 루트에 있는 경우도 서빙한다
+      const rootPath = path.join(__dirname, path.normalize(urlPath));
+      if (!rootPath.startsWith(__dirname)) { res.writeHead(403); return res.end('forbidden'); }
+      return fs.readFile(rootPath, (err2, data2) => {
+        if (err2) {
+          // vendor/ 등 하위 폴더가 풀린 경우 파일명만으로 루트에서 찾는다
+          const basePath = path.join(__dirname, path.basename(urlPath));
+          return fs.readFile(basePath, (err3, data3) => {
+            if (err3) { res.writeHead(404); return res.end('not found'); }
+            res.writeHead(200, {
+              'Content-Type': MIME[path.extname(basePath)] || 'application/octet-stream',
+              'Cache-Control': 'public, max-age=86400',
+            });
+            res.end(data3);
+          });
+        }
+        res.writeHead(200, {
+          'Content-Type': MIME[path.extname(rootPath)] || 'application/octet-stream',
+          'Cache-Control': urlPath.endsWith('.html') ? 'no-cache' : 'public, max-age=86400',
+        });
+        res.end(data2);
+      });
+    }
     res.writeHead(200, {
       'Content-Type': MIME[path.extname(filePath)] || 'application/octet-stream',
       'Cache-Control': urlPath.endsWith('.html') ? 'no-cache' : 'public, max-age=86400',
