@@ -934,6 +934,7 @@ function updateMe(dt, now) {
   camera.rotation.order = 'YXZ';
   camera.rotation.y = me.yaw;
   camera.rotation.x = me.pitch;
+  camera.rotation.z = 0; // 메뉴 카메라 lookAt이 남긴 기울기 제거
   // 1인칭 팔 던지는 모션 + 흔들림
   if (throwAnim > 0) throwAnim = Math.max(0, throwAnim - dt * 3.4);
   const swing = Math.sin(throwAnim * Math.PI);
