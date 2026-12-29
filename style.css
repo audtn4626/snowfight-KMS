@@ -1,0 +1,112 @@
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 100%; height: 100%; overflow: hidden; font-family: "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; background: #0b1e3a; }
+#game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+.hidden { display: none !important; }
+
+.panel {
+  position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  background: rgba(10, 30, 60, 0.88); color: #fff; border: 2px solid rgba(255,255,255,.35);
+  border-radius: 16px; padding: 22px 26px; width: min(92vw, 400px); max-height: 92vh; overflow-y: auto;
+  text-align: center; z-index: 30; backdrop-filter: blur(4px);
+}
+.panel h1 { font-size: 30px; margin-bottom: 4px; }
+.panel h2 { font-size: 22px; margin-bottom: 12px; }
+.panel .sub { color: #bcd8ff; margin-bottom: 16px; }
+.panel label { display: block; text-align: left; font-size: 14px; margin: 10px 0 4px; color: #d6e8ff; }
+.panel input, .panel select {
+  width: 100%; padding: 10px; font-size: 16px; border-radius: 8px; border: 1px solid #7fb2e8;
+  margin-top: 4px; background: #fff; color: #123;
+}
+.panel button {
+  width: 100%; padding: 12px; margin-top: 10px; font-size: 16px; font-weight: bold;
+  border: none; border-radius: 10px; background: #dbeafe; color: #123; cursor: pointer;
+}
+.panel button.primary { background: #38bdf8; color: #fff; }
+.panel button:active { transform: scale(.98); }
+.panel hr { margin: 16px 0 6px; border: none; border-top: 1px solid rgba(255,255,255,.3); }
+.joinRow { display: flex; gap: 8px; margin-top: 12px; }
+.joinRow input { flex: 1; }
+.joinRow button { width: auto; padding: 12px 18px; margin-top: 4px; }
+.error { color: #fda4af; min-height: 20px; margin-top: 10px; font-size: 14px; }
+.hint { color: #9fc3ee; font-size: 13px; margin-top: 8px; line-height: 1.5; }
+#roomCodeBig { font-size: 44px; font-weight: bold; letter-spacing: 6px; color: #7dd3fc; }
+#lobbyCount { margin: 6px 0; color: #bcd8ff; }
+#lobbyList { list-style: none; text-align: left; margin: 10px 0; max-height: 40vh; overflow-y: auto; }
+#lobbyList li { padding: 5px 8px; border-bottom: 1px solid rgba(255,255,255,.15); }
+table { width: 100%; border-collapse: collapse; margin: 8px 0; }
+th, td { padding: 6px 4px; border-bottom: 1px solid rgba(255,255,255,.2); font-size: 15px; }
+th { color: #7dd3fc; }
+
+#hud { position: fixed; inset: 0; pointer-events: none; z-index: 20; color: #fff; }
+#topbar {
+  position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+  background: rgba(10,30,60,.65); padding: 6px 18px; border-radius: 999px;
+  font-size: 18px; font-weight: bold; display: flex; gap: 16px; white-space: nowrap;
+}
+#latency { color: #86efac; font-size: 14px; align-self: center; }
+#crosshair {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
+  font-size: 26px; font-weight: bold; text-shadow: 0 0 4px #000;
+}
+#bottomLeft { position: absolute; left: 16px; bottom: 16px; }
+#hpWrap {
+  width: 220px; height: 26px; background: rgba(0,0,0,.55); border: 2px solid rgba(255,255,255,.6);
+  border-radius: 8px; overflow: hidden; position: relative;
+}
+#hpBar { height: 100%; width: 100%; background: linear-gradient(90deg,#22c55e,#86efac); transition: width .2s; }
+#hpText { position: absolute; inset: 0; text-align: center; line-height: 24px; font-weight: bold; text-shadow: 0 1px 2px #000; }
+#freezeInfo { margin-top: 6px; font-size: 14px; text-shadow: 0 1px 3px #000; color: #a5f3fc; }
+#scoreInfo { position: absolute; right: 16px; bottom: 16px; font-size: 16px; font-weight: bold; text-shadow: 0 1px 3px #000; }
+#banner {
+  position: absolute; top: 22%; left: 50%; transform: translateX(-50%);
+  font-size: 34px; font-weight: bold; text-shadow: 0 2px 8px #000; text-align: center; white-space: nowrap;
+}
+#bigCount {
+  position: absolute; top: 38%; left: 50%; transform: translate(-50%,-50%);
+  font-size: 110px; font-weight: bold; color: #7dd3fc; text-shadow: 0 4px 16px #000;
+}
+#hitFlash { position: absolute; inset: 0; background: radial-gradient(transparent 55%, rgba(244,114,182,.55)); opacity: 0; transition: opacity .35s; }
+#frozenOverlay {
+  position: absolute; inset: 0; background: rgba(125,211,252,.35);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 36px; font-weight: bold; text-shadow: 0 2px 8px #0369a1;
+}
+#respawnInfo {
+  position: absolute; top: 40%; left: 50%; transform: translate(-50%,-50%);
+  font-size: 30px; font-weight: bold; text-shadow: 0 2px 8px #000; text-align: center;
+}
+#sensToast {
+  position: absolute; bottom: 90px; left: 50%; transform: translateX(-50%);
+  background: rgba(10,30,60,.8); padding: 6px 16px; border-radius: 999px; font-size: 16px;
+}
+#lockHint {
+  position: absolute; bottom: 120px; left: 50%; transform: translateX(-50%);
+  background: rgba(10,30,60,.8); padding: 8px 18px; border-radius: 999px; font-size: 15px;
+}
+#hudButtons { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; pointer-events: auto; }
+#hudButtons button {
+  padding: 8px 12px; font-size: 14px; font-weight: bold; border: none; border-radius: 8px;
+  background: rgba(219,234,254,.92); color: #123; cursor: pointer;
+}
+#controlsHint {
+  position: absolute; bottom: 4px; left: 50%; transform: translateX(-50%);
+  font-size: 12px; color: rgba(255,255,255,.75); text-shadow: 0 1px 2px #000; white-space: nowrap;
+}
+@media (max-width: 700px) { #controlsHint { display: none; } #banner { font-size: 24px; } }
+
+/* 태블릿 터치 UI */
+#touchUI { position: fixed; inset: 0; z-index: 25; pointer-events: none; }
+#joystick {
+  position: absolute; left: 26px; bottom: 90px; width: 130px; height: 130px; border-radius: 50%;
+  background: rgba(255,255,255,.14); border: 2px solid rgba(255,255,255,.45); pointer-events: auto; touch-action: none;
+}
+#joyKnob {
+  position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; border-radius: 50%;
+  background: rgba(255,255,255,.65); transform: translate(-50%,-50%);
+}
+#touchButtons { position: absolute; right: 18px; bottom: 80px; display: grid; grid-template-columns: 76px 76px; gap: 10px; pointer-events: auto; }
+#touchButtons button {
+  width: 76px; height: 76px; border-radius: 50%; border: 2px solid rgba(255,255,255,.55);
+  background: rgba(56,189,248,.55); color: #fff; font-size: 15px; font-weight: bold; touch-action: none;
+}
+#touchButtons button:active { background: rgba(56,189,248,.9); }

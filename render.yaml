@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: online-snow-fight
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      # 방장 비밀번호를 고정하고 싶으면 아래 주석을 풀고 값을 바꾸세요.
+      # - key: HOST_PASSWORD
+      #   value: "여기에-비밀번호"

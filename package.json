@@ -1,0 +1,17 @@
+{
+  "name": "online-snow-fight",
+  "version": "1.0.0",
+  "description": "온라인 눈싸움 - 웹소켓 실시간 눈싸움 게임 (학급용)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/smoke.js"
+  },
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "ws": "^8.17.0"
+  },
+  "devDependencies": {
+    "three": "^0.160.0"
+  }
+}
