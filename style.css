@@ -65,7 +65,7 @@ th { color: #7dd3fc; }
   position: absolute; top: 38%; left: 50%; transform: translate(-50%,-50%);
   font-size: 110px; font-weight: bold; color: #7dd3fc; text-shadow: 0 4px 16px #000;
 }
-#hitFlash { position: absolute; inset: 0; background: radial-gradient(transparent 55%, rgba(244,114,182,.55)); opacity: 0; transition: opacity .35s; }
+#hitFlash { position: absolute; inset: 0; background: radial-gradient(transparent 40%, rgba(220,38,38,.75)); opacity: 0; transition: opacity .45s; pointer-events: none; }
 #frozenOverlay {
   position: absolute; inset: 0; background: rgba(125,211,252,.35);
   display: flex; align-items: center; justify-content: center;
