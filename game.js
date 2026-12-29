@@ -305,8 +305,8 @@ function updateHud() {
     : `라운드 ${Math.max(1, state.round)}/${state.rounds}`;
 }
 function flashHit() {
-  const f = $('hitFlash'); f.style.opacity = 1;
-  setTimeout(() => f.style.opacity = 0, 60);
+  const f = $('hitFlash'); f.style.transition = 'none'; f.style.opacity = 1;
+  requestAnimationFrame(() => { f.style.transition = 'opacity .45s'; f.style.opacity = 0; });
 }
 
 // ============ 음악 ============
