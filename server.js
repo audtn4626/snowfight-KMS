@@ -36,6 +36,23 @@ const FREEZE_TIME_MS = 2500;
 const FREEZE_ITEM_SEC = parseFloat(process.env.GAME_FREEZE_ITEM_SEC || '30');
 const HEAL_ITEM_SEC = parseFloat(process.env.GAME_HEAL_ITEM_SEC || '20');
 const HEAL_AMOUNT = 20;
+// 쿠키맨 버프 아이템: 생성 주기(초) / 지속 시간(초). 테스트용 환경변수 override 가능
+const ITEM_DEFS = {
+  freeze:  { spawnSec: FREEZE_ITEM_SEC },
+  heal:    { spawnSec: HEAL_ITEM_SEC },
+  speed:   { spawnSec: parseFloat(process.env.GAME_SPEED_ITEM_SEC || '25'),
+             buffSec: parseFloat(process.env.GAME_SPEED_BUFF_SEC || '5') },   // 이동 속도 2배
+  machine: { spawnSec: parseFloat(process.env.GAME_MACHINE_ITEM_SEC || '25'),
+             buffSec: parseFloat(process.env.GAME_MACHINE_BUFF_SEC || '3') }, // 공격 딜레이 0.1초
+  rainbow: { spawnSec: parseFloat(process.env.GAME_RAINBOW_ITEM_SEC || '40'),
+             buffSec: parseFloat(process.env.GAME_RAINBOW_BUFF_SEC || '3') }, // 무적
+  jump:    { spawnSec: parseFloat(process.env.GAME_JUMP_ITEM_SEC || '25'),
+             buffSec: parseFloat(process.env.GAME_JUMP_BUFF_SEC || '5') },    // 점프 높이 3배
+};
+const ITEM_KINDS = Object.keys(ITEM_DEFS);
+const BUFF_KINDS = ['speed', 'machine', 'rainbow', 'jump'];
+const THROW_DELAY_MS = 280;        // 평소 공격 딜레이 (클라이언트 300ms)
+const THROW_DELAY_MACHINE_MS = 100; // 머신건 쿠키맨 버프 중 0.1초
 const INTEREST_RADIUS = 70;
 const INTEREST_MAX = 40;
 const EMPTY_ROOM_TTL_MS = 45 * 60 * 1000;
@@ -136,6 +153,7 @@ function newPlayer(ws, name) {
     hp: MAX_HP, alive: true,
     kills: 0, deaths: 0, score: 0,
     team: null, // 'red' | 'blue' | null(서바이벌)
+    buffs: { speed: 0, machine: 0, rainbow: 0, jump: 0 }, // 버프 만료 시각(ms)
     freezeAmmo: 1,
     frozenUntil: 0, respawnAt: 0,
     lastThrowAt: 0,
@@ -173,12 +191,43 @@ function phaseMsg(room) {
   };
 }
 
+// ---------- 버프 (쿠키맨 아이템) ----------
+function clearBuffs(p) {
+  for (const k of BUFF_KINDS) p.buffs[k] = 0;
+}
+function hasBuff(p, kind, now) {
+  return p.buffs[kind] > (now || Date.now());
+}
+// 남은 버프 시간(ms) 맵. 클라이언트 HUD 표시용
+function buffRemaining(p, now) {
+  const out = {};
+  for (const k of BUFF_KINDS) {
+    const remain = p.buffs[k] - now;
+    if (remain > 0) out[k] = Math.round(remain);
+  }
+  return out;
+}
+// 스냅샷용 버프 비트마스크: 1 스피드, 2 머신건, 4 레인보우(무적), 8 점프
+function buffMask(p, now) {
+  let mask = 0;
+  if (p.buffs.speed > now) mask |= 1;
+  if (p.buffs.machine > now) mask |= 2;
+  if (p.buffs.rainbow > now) mask |= 4;
+  if (p.buffs.jump > now) mask |= 8;
+  return mask;
+}
+
 function assignTeams(room) {
-  // 입장 순서(맵 삽입 순서)로 반반 번갈아 배정
-  let i = 0;
+  if (room.mode !== 'team') {
+    for (const p of room.players.values()) p.team = null;
+    return;
+  }
+  // 대기실에서 직접 고른 팀은 유지한다. 팀이 없는 사람(게임 중 합류 등)만
+  // 인원 적은 쪽으로 배정한다. 기본 배정은 입장 시 반반으로 이미 돼 있다.
   for (const p of room.players.values()) {
-    p.team = room.mode === 'team' ? (i % 2 === 0 ? 'red' : 'blue') : null;
-    i++;
+    if (p.team !== 'red' && p.team !== 'blue') {
+      p.team = teamMemberCount(room, 'red') <= teamMemberCount(room, 'blue') ? 'red' : 'blue';
+    }
   }
 }
 
@@ -186,9 +235,10 @@ function teleportPlayer(room, p, reason) {
   const s = spawnPoint(room, p);
   p.x = s.x; p.z = s.z; p.y = 0; p.yaw = s.yaw; p.pitch = 0;
   p.hp = MAX_HP; p.alive = true; p.frozenUntil = 0; p.freezeAmmo = 1; p.flags = 0;
+  clearBuffs(p); // 라운드 시작/부활 시 버프 초기화
   send(p.ws, {
     t: 'teleport', x: p.x, z: p.z, yaw: p.yaw, hp: p.hp,
-    team: p.team, freezeAmmo: p.freezeAmmo, reason: reason || 'round',
+    team: p.team, freezeAmmo: p.freezeAmmo, buffs: {}, reason: reason || 'round',
   });
 }
 
@@ -196,10 +246,7 @@ function startRound(room) {
   room.projectiles = [];
   room.items = [];
   const now = Date.now();
-  room.nextItemAt = {
-    freeze: now + FREEZE_ITEM_SEC * 1000,
-    heal: now + HEAL_ITEM_SEC * 1000,
-  };
+  room.nextItemAt = nextItemTimes(now);
   broadcast(room, { t: 'items', list: [] });
   for (const p of room.players.values()) teleportPlayer(room, p, 'round');
   broadcast(room, { t: 'roster', list: roster(room), count: room.players.size, maxPlayers: room.maxPlayers });
@@ -217,10 +264,7 @@ function beginPlaying(room) {
   room.phase = 'playing';
   room.phaseEndsAt = Date.now() + room.cfg.roundSec * 1000;
   // 아이템 타이머는 실제 플레이 시작부터 센다
-  room.nextItemAt = {
-    freeze: Date.now() + FREEZE_ITEM_SEC * 1000,
-    heal: Date.now() + HEAL_ITEM_SEC * 1000,
-  };
+  room.nextItemAt = nextItemTimes(Date.now());
   broadcast(room, phaseMsg(room));
 }
 
@@ -236,6 +280,7 @@ function startGame(room) {
 // 라운드 종료 공통 처리. winner: 'red'|'blue'|'draw'|null(서바이벌)
 function endRound(room, winner) {
   if (room.phase !== 'playing') return;
+  for (const p of room.players.values()) clearBuffs(p); // 라운드 넘어가면 버프 초기화
   if (room.mode === 'team' && (winner === 'red' || winner === 'blue')) {
     room.teamScore[winner] += 1;
   }
@@ -317,6 +362,7 @@ function joinRoom(player, room, isHost) {
   const s = spawnPoint(room, player);
   player.x = s.x; player.z = s.z; player.yaw = s.yaw;
   player.hp = MAX_HP; player.alive = true; player.freezeAmmo = 1;
+  clearBuffs(player);
   const pm = phaseMsg(room);
   send(player.ws, {
     t: 'joined', code: room.code, id: player.id, host: isHost,
@@ -355,6 +401,7 @@ function isFriendly(room, attacker, target) {
 function damage(room, target, attacker, dmg, headshot, hitPos) {
   if (!target.alive || room.phase !== 'playing') return;
   if (isFriendly(room, attacker, target)) return; // 아군 오사 무효
+  if (hasBuff(target, 'rainbow')) return; // 레인보우 쿠키맨 무적 중 데미지 무효
   target.hp -= dmg;
   if (attacker && attacker !== target) attacker.score += headshot ? 20 : 10;
   broadcast(room, {
@@ -366,6 +413,7 @@ function damage(room, target, attacker, dmg, headshot, hitPos) {
   if (target.hp <= 0) {
     target.hp = 0;
     target.alive = false;
+    clearBuffs(target); // 죽으면 버프 사라짐
     target.deaths += 1;
     if (attacker && attacker !== target) { attacker.kills += 1; attacker.score += 100; }
     const respawnInMs = room.mode === 'team' ? 0 : RESPAWN_SEC * 1000;
@@ -387,6 +435,7 @@ function explodeFreeze(room, pr) {
   for (const p of room.players.values()) {
     if (p.id === pr.owner || !p.alive) continue;
     if (isFriendly(room, attacker, p)) continue; // 아군은 얼지 않음
+    if (hasBuff(p, 'rainbow')) continue; // 무적 중 빙결도 무효
     const dx = p.x - pr.x, dz = p.z - pr.z, dy = (p.y + 0.9) - pr.y;
     if (dx * dx + dz * dz + dy * dy <= FREEZE_RADIUS * FREEZE_RADIUS) {
       p.frozenUntil = Date.now() + FREEZE_TIME_MS;
@@ -396,7 +445,12 @@ function explodeFreeze(room, pr) {
   }
 }
 
-// ---------- 아이템 (빙결탄 / 쿠키맨 회복) ----------
+// ---------- 아이템 (빙결탄 / 쿠키맨 회복·버프) ----------
+function nextItemTimes(now) {
+  const out = {};
+  for (const kind of ITEM_KINDS) out[kind] = now + ITEM_DEFS[kind].spawnSec * 1000;
+  return out;
+}
 function spawnItem(room, kind) {
   // 가운데 크리스마스트리(반경 3)와 너무 겹치지 않는 위치
   let x = 0, z = 0;
@@ -414,11 +468,11 @@ function spawnItem(room, kind) {
 
 function tickItems(room, now) {
   if (room.phase !== 'playing') return;
-  for (const kind of ['freeze', 'heal']) {
-    if (now >= room.nextItemAt[kind] && !room.items.some(it => it.kind === kind)) {
+  for (const kind of ITEM_KINDS) {
+    if (now >= (room.nextItemAt[kind] || 0) && !room.items.some(it => it.kind === kind)) {
       spawnItem(room, kind);
       // 다음 스폰은 이 아이템이 사라진 뒤 간격만큼 뒤 (획득 시점에 다시 잡음)
-      room.nextItemAt[kind] = now + (kind === 'freeze' ? FREEZE_ITEM_SEC : HEAL_ITEM_SEC) * 1000;
+      room.nextItemAt[kind] = now + ITEM_DEFS[kind].spawnSec * 1000;
     }
   }
   // 획득 판정
@@ -432,13 +486,21 @@ function tickItems(room, now) {
       if (item.kind === 'heal' && p.hp >= MAX_HP) continue;     // 풀피면 남겨둠
       room.items.splice(i, 1);
       if (item.kind === 'freeze') p.freezeAmmo = 1;
-      else p.hp = Math.min(MAX_HP, p.hp + HEAL_AMOUNT);
-      room.nextItemAt[item.kind] = now +
-        (item.kind === 'freeze' ? FREEZE_ITEM_SEC : HEAL_ITEM_SEC) * 1000;
+      else if (item.kind === 'heal') p.hp = Math.min(MAX_HP, p.hp + HEAL_AMOUNT);
+      else p.buffs[item.kind] = now + ITEM_DEFS[item.kind].buffSec * 1000; // 버프 시작/갱신
+      room.nextItemAt[item.kind] = now + ITEM_DEFS[item.kind].spawnSec * 1000;
       broadcast(room, { t: 'itemTaken', id: item.id, kind: item.kind, by: p.id });
+      if (BUFF_KINDS.includes(item.kind)) {
+        // 다른 사람 화면에도 버프 표시(특히 레인보우 반짝임)가 바로 뜨게 알림
+        broadcast(room, {
+          t: 'buff', id: p.id, kind: item.kind,
+          remainMs: Math.round(p.buffs[item.kind] - now),
+        });
+      }
       send(p.ws, {
         t: 'pickup', kind: item.kind,
         hp: Math.round(p.hp), freezeAmmo: p.freezeAmmo,
+        buffs: buffRemaining(p, now),
       });
       break;
     }
@@ -570,6 +632,7 @@ function tickRoom(room, now, dt) {
         Math.max(0, Math.round(p.hp)),
         p.team === 'red' ? 1 : p.team === 'blue' ? 2 : 0,
         Math.round(p.pitch * 100),
+        p.alive ? buffMask(p, now) : 0,
       ]);
       if (me.ws.readyState === 1) {
         me.ws.send(JSON.stringify({ t: 'snap', now, players: arr }));
@@ -625,7 +688,7 @@ wss.on('connection', (ws) => {
           players: new Map(), projectiles: [], items: [],
           phase: 'lobby', round: 0, phaseEndsAt: 0, emptySince: 0,
           teamScore: { red: 0, blue: 0 },
-          nextItemAt: { freeze: 0, heal: 0 },
+          nextItemAt: {},
         };
         rooms.set(code, room);
         joinRoom(player, room, true);
@@ -641,6 +704,39 @@ wss.on('connection', (ws) => {
         }
         player.name = sanitizeName(m.name);
         joinRoom(player, room, false);
+        break;
+      }
+
+      case 'chooseTeam': {
+        const room = player.room;
+        const team = m.team === 'red' ? 'red' : m.team === 'blue' ? 'blue' : null;
+        if (!room || !team) break;
+        if (room.mode !== 'team') {
+          send(ws, { t: 'teamError', msg: '팀 데스매치 방에서만 팀을 고를 수 있어요.' });
+          break;
+        }
+        if (room.phase !== 'lobby' && room.phase !== 'finished') {
+          send(ws, { t: 'teamError', msg: '게임 중에는 팀을 바꿀 수 없어요. 대기실에서 골라 주세요.' });
+          break;
+        }
+        if (player.team === team) {
+          send(ws, { t: 'teamChosen', team });
+          break;
+        }
+        // 인원 차이가 2명을 넘어 벌어지는 선택은 막는다 (서버 판정)
+        const redAfter = teamMemberCount(room, 'red') + (team === 'red' ? 1 : -1);
+        const blueAfter = teamMemberCount(room, 'blue') + (team === 'blue' ? 1 : -1);
+        if (Math.abs(redAfter - blueAfter) > 2) {
+          send(ws, {
+            t: 'teamError',
+            msg: '인원 차이가 너무 벌어져서 그 팀으로 갈 수 없어요. (RED ' +
+              teamMemberCount(room, 'red') + '명 : BLUE ' + teamMemberCount(room, 'blue') + '명)',
+          });
+          break;
+        }
+        player.team = team;
+        send(ws, { t: 'teamChosen', team });
+        broadcast(room, { t: 'roster', list: roster(room), count: room.players.size, maxPlayers: room.maxPlayers });
         break;
       }
 
@@ -679,7 +775,9 @@ wss.on('connection', (ws) => {
           player.freezeAmmo -= 1;
           send(ws, { t: 'freezeAmmo', count: player.freezeAmmo });
         } else {
-          if (now - player.lastThrowAt < 280) break;
+          const delay = hasBuff(player, 'machine', now)
+            ? THROW_DELAY_MACHINE_MS : THROW_DELAY_MS;
+          if (now - player.lastThrowAt < delay) break;
           player.lastThrowAt = now;
         }
         const dir = normDir(m.dx, m.dy, m.dz);

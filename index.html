@@ -26,6 +26,7 @@
   <div id="bottomLeft">
     <div id="hpWrap"><div id="hpBar"></div><span id="hpText">HP 100</span></div>
     <div id="freezeInfo">❄ 빙결탄 1개 (우클릭)</div>
+    <div id="buffInfo"></div>
   </div>
   <div id="scoreInfo">점수 0 · 킬 0 · 데스 0</div>
   <div id="banner" class="hidden"></div>
@@ -40,6 +41,7 @@
   <div id="hudButtons">
     <button id="scoreBtn" type="button">킬/데스판</button>
     <button id="musicBtn" type="button">음악 켜짐</button>
+    <button id="sfxBtn" type="button">효과음 켜짐</button>
     <button id="exitBtn" type="button">나가기</button>
   </div>
   <div id="controlsHint">WASD 이동 · 좌클릭 투척 · 우클릭 빙결탄 · Shift 달리기 · Space 점프 · Ctrl 엄폐 · Tab 킬/데스판 · [ ] 감도</div>
@@ -59,6 +61,18 @@
   <div id="lobbyMode"></div>
   <div id="roomCodeBig"></div>
   <div id="lobbyCount"></div>
+  <div id="teamSelect" class="hidden">
+    <p class="teamSelectTitle">내 팀 고르기 (인원 차이가 2명을 넘으면 못 가요)</p>
+    <div class="teamSelectBtns">
+      <button id="chooseRed" type="button">🔴 RED 팀</button>
+      <button id="chooseBlue" type="button">🔵 BLUE 팀</button>
+    </div>
+    <p id="teamSelectError" class="error"></p>
+    <div id="teamRosters">
+      <div class="teamCol redCol"><h3>🔴 RED <span id="redCount"></span></h3><ul id="redList"></ul></div>
+      <div class="teamCol blueCol"><h3>🔵 BLUE <span id="blueCount"></span></h3><ul id="blueList"></ul></div>
+    </div>
+  </div>
   <ul id="lobbyList"></ul>
   <p id="lobbyHint">방장이 게임 시작을 누르면 시작돼요.</p>
   <button id="startBtn" type="button" class="hidden">게임 시작</button>

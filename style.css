@@ -146,3 +146,32 @@ th { color: #7dd3fc; }
   border: 2px solid rgba(255,255,255,.55); background: rgba(56,189,248,.55); color: #fff; touch-action: none;
 }
 #sensButtons button:active { background: rgba(56,189,248,.9); }
+
+/* 팀 선택 / 버프 HUD */
+#buffInfo { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 5px; max-width: 280px; }
+#buffInfo .buffChip {
+  padding: 3px 9px; border-radius: 999px; font-size: 14px; font-weight: bold;
+  background: rgba(10,30,60,.75); border: 2px solid rgba(255,255,255,.55);
+  text-shadow: 0 1px 2px #000;
+}
+#buffInfo .buff-speed { border-color: #facc15; color: #fef08a; }
+#buffInfo .buff-machine { border-color: #fb923c; color: #fed7aa; }
+#buffInfo .buff-rainbow { border-color: #f472b6; color: #fbcfe8; }
+#buffInfo .buff-jump { border-color: #4ade80; color: #bbf7d0; }
+#teamSelect { margin: 10px 0; }
+.teamSelectTitle { font-size: 14px; color: #d6e8ff; margin-bottom: 6px; }
+.teamSelectBtns { display: flex; gap: 8px; }
+.teamSelectBtns button { flex: 1; margin-top: 0 !important; }
+#chooseRed { background: #fecaca; }
+#chooseBlue { background: #bfdbfe; }
+#chooseRed.myTeam { background: #dc2626; color: #fff; outline: 3px solid #fff; }
+#chooseBlue.myTeam { background: #2563eb; color: #fff; outline: 3px solid #fff; }
+.teamSelectBtns button:disabled { opacity: .45; cursor: not-allowed; }
+#teamSelectError { min-height: 18px; margin-top: 4px; }
+#teamRosters { display: flex; gap: 8px; margin-top: 6px; text-align: left; }
+.teamCol { flex: 1; border-radius: 10px; padding: 8px 10px; min-height: 64px; }
+.teamCol h3 { font-size: 15px; margin-bottom: 4px; }
+.teamCol ul { list-style: none; }
+.teamCol li { padding: 3px 2px; border-bottom: 1px solid rgba(255,255,255,.15); font-size: 14px; }
+.redCol { background: rgba(220,38,38,.22); }
+.blueCol { background: rgba(37,99,235,.25); }
