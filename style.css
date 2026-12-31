@@ -110,6 +110,7 @@ th { color: #7dd3fc; }
   background: rgba(56,189,248,.55); color: #fff; font-size: 15px; font-weight: bold; touch-action: none;
 }
 #touchButtons button:active { background: rgba(56,189,248,.9); }
+#touchButtons button.active { background: rgba(250,204,21,.85); color: #422006; }
 
 /* 팀 데스매치 / 킬 피드 / 관전 / 감도 버튼 */
 #teamScore { font-size: 17px; }
@@ -167,6 +168,8 @@ th { color: #7dd3fc; }
 #chooseRed.myTeam { background: #dc2626; color: #fff; outline: 3px solid #fff; }
 #chooseBlue.myTeam { background: #2563eb; color: #fff; outline: 3px solid #fff; }
 .teamSelectBtns button:disabled { opacity: .45; cursor: not-allowed; }
+/* 인원 차이로 막힌 팀: 흐리게 보이되 눌러서 이유를 확인할 수 있다 */
+.teamSelectBtns button.blocked { opacity: .45; cursor: not-allowed; }
 #teamSelectError { min-height: 18px; margin-top: 4px; }
 #teamRosters { display: flex; gap: 8px; margin-top: 6px; text-align: left; }
 .teamCol { flex: 1; border-radius: 10px; padding: 8px 10px; min-height: 64px; }

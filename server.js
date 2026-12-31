@@ -80,7 +80,10 @@ const server = http.createServer((req, res) => {
   const serve = (p, data) => {
     res.writeHead(200, {
       'Content-Type': MIME[path.extname(p)] || 'application/octet-stream',
-      'Cache-Control': urlPath.endsWith('.html') ? 'no-cache' : 'public, max-age=86400',
+      // html/js/css는 업데이트가 바로 반영되게 캐시하지 않는다.
+      // (index만 새것이고 game.js가 옛 캐시면 버튼이 죽은 것처럼 보인다)
+      'Cache-Control': /\.(html|js|css)$/.test(urlPath) && !urlPath.includes('vendor/')
+        ? 'no-cache' : 'public, max-age=86400',
     });
     res.end(data);
   };

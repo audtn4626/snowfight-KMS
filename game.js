@@ -392,6 +392,7 @@ const projectiles = [];    // {mesh, vx,vy,vz, kind, owner, born, local}
 const keys = {};
 let joyVec = { x: 0, y: 0 };
 let touchCrouch = false;
+let touchRun = false; // 태블릿 달리기 버튼 (누르고 있는 동안 Shift와 동일)
 
 function banner(text, ms = 2200) {
   const b = $('banner'); b.textContent = text; b.classList.remove('hidden');
@@ -513,15 +514,12 @@ function flashHit() {
 }
 
 // ============ 오디오: 효과음(WebAudio 합성) + 배경음악 3곡 반복 ============
-// 효과음은 외부 파일 없이 합성한다. 배경음악은 기존 bgm.mp3(1곡) +
-// 코드 내 합성 루프 2곡을 순서대로 돌아가며 재생한다.
+// 효과음은 외부 파일 없이 합성한다. 배경음악은 기존 bgm.mp3 한 곡만 반복한다.
 const bgm = $('bgm');
-bgm.loop = false; // 끝나면 다음 곡으로
 let musicOn = true;
 let sfxOn = true;
 let audioCtx = null;
 let sfxGain = null;
-let musicGain = null;
 let noiseBuffer = null;
 
 function ensureAudio() {
@@ -529,10 +527,12 @@ function ensureAudio() {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return null;
     audioCtx = new AC();
-    sfxGain = audioCtx.createGain(); sfxGain.gain.value = 0.9;
-    sfxGain.connect(audioCtx.destination);
-    musicGain = audioCtx.createGain(); musicGain.gain.value = 0.5;
-    musicGain.connect(audioCtx.destination);
+    // 폭발음처럼 큰 소리가 겹쳐도 찌그러지지 않게 압축기를 거쳐 내보낸다
+    const comp = audioCtx.createDynamicsCompressor();
+    comp.threshold.value = -18; comp.ratio.value = 8;
+    comp.connect(audioCtx.destination);
+    sfxGain = audioCtx.createGain(); sfxGain.gain.value = 1.0;
+    sfxGain.connect(comp);
     // 흰소음 버퍼 (눈 던지기/맞기/빙결 합성용)
     noiseBuffer = audioCtx.createBuffer(1, audioCtx.sampleRate, audioCtx.sampleRate);
     const data = noiseBuffer.getChannelData(0);
@@ -552,10 +552,15 @@ function distVol(x, z) {
   const d = Math.hypot(x - camera.position.x, z - camera.position.z);
   return Math.max(0, Math.min(1, 1 - d / 45)) ** 1.4;
 }
-function tone({ freq, freqEnd, type = 'sine', dur = 0.2, vol = 0.3, delay = 0, dest }) {
+// AudioContext가 suspended면 resume이 끝나기 전에 예약한 소리가 묻힐 수 있어
+// 시작을 조금 늦춰 잡는다.
+function audioStart(ctx, delay) {
+  return ctx.currentTime + delay + (ctx.state === 'suspended' ? 0.08 : 0);
+}
+function tone({ freq, freqEnd, type = 'sine', dur = 0.2, vol = 0.3, delay = 0, dest, hold = 0 }) {
   const ctx = ensureAudio();
   if (!ctx) return;
-  const t0 = ctx.currentTime + delay;
+  const t0 = audioStart(ctx, delay);
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
   osc.type = type;
@@ -563,15 +568,16 @@ function tone({ freq, freqEnd, type = 'sine', dur = 0.2, vol = 0.3, delay = 0, d
   if (freqEnd) osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), t0 + dur);
   gain.gain.setValueAtTime(0, t0);
   gain.gain.linearRampToValueAtTime(vol, t0 + 0.012);
+  if (hold > 0) gain.gain.setValueAtTime(vol, t0 + Math.min(hold, dur * 0.8));
   gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
   osc.connect(gain); gain.connect(dest || sfxGain);
   osc.start(t0); osc.stop(t0 + dur + 0.05);
 }
 function noiseSfx({ dur = 0.2, vol = 0.3, delay = 0, filterType = 'bandpass',
-                    freq = 900, freqEnd, q = 1 }) {
+                    freq = 900, freqEnd, q = 1, hold = 0 }) {
   const ctx = ensureAudio();
   if (!ctx || !noiseBuffer) return;
-  const t0 = ctx.currentTime + delay;
+  const t0 = audioStart(ctx, delay);
   const src = ctx.createBufferSource();
   src.buffer = noiseBuffer;
   src.loop = true;
@@ -582,24 +588,33 @@ function noiseSfx({ dur = 0.2, vol = 0.3, delay = 0, filterType = 'bandpass',
   const gain = ctx.createGain();
   gain.gain.setValueAtTime(0, t0);
   gain.gain.linearRampToValueAtTime(vol, t0 + 0.015);
+  if (hold > 0) gain.gain.setValueAtTime(vol, t0 + Math.min(hold, dur * 0.8));
   gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
   src.connect(filter); filter.connect(gain); gain.connect(sfxGain);
   src.start(t0); src.stop(t0 + dur + 0.05);
 }
 
 // ---- 효과음 종류 ----
-function sfxThrow(x, z) { // 눈 던지기 휙
+function sfxThrow(x, z) { // 눈 던지기 휙 (확실히 들리게 크게)
   if (!sfxOn) return;
   const v = distVol(x, z);
   if (v <= 0.02) return;
-  noiseSfx({ dur: 0.18, vol: 0.22 * v, freq: 1400, freqEnd: 350, q: 1.6 });
+  // 넓은 대역 바람 소리 + 떨어지는 음을 겹친다.
+  // (좁은 bandpass 잡음만으로는 배경음악에 묻혀 안 들렸다)
+  noiseSfx({ dur: 0.28, vol: 0.55 * v, freq: 1800, freqEnd: 300, q: 0.7, hold: 0.08 });
+  noiseSfx({ dur: 0.2, vol: 0.3 * v, filterType: 'lowpass', freq: 1200, freqEnd: 250, hold: 0.05 });
+  tone({ freq: 760, freqEnd: 210, type: 'triangle', dur: 0.24, vol: 0.22 * v, hold: 0.05 });
 }
-function sfxFreezeThrow(x, z) {
+function sfxFreezeThrow(x, z) { // 빙결탄 발사: 펑 터지며 나가는 폭발음
   if (!sfxOn) return;
   const v = distVol(x, z);
   if (v <= 0.02) return;
-  noiseSfx({ dur: 0.25, vol: 0.2 * v, freq: 2400, freqEnd: 700, q: 2.5 });
-  tone({ freq: 1800, freqEnd: 900, type: 'sine', dur: 0.22, vol: 0.1 * v });
+  // 발사 폭발: 낮은 쿵 + 넓은 잡음 폭발
+  tone({ freq: 240, freqEnd: 55, type: 'sine', dur: 0.45, vol: 0.7 * v, hold: 0.06 });
+  noiseSfx({ dur: 0.4, vol: 0.6 * v, filterType: 'lowpass', freq: 2600, freqEnd: 180, hold: 0.07 });
+  // 얼음 탄이 날아가는 쌩 소리
+  noiseSfx({ dur: 0.35, vol: 0.35 * v, freq: 3200, freqEnd: 900, q: 1.2, delay: 0.03, hold: 0.1 });
+  tone({ freq: 2100, freqEnd: 950, type: 'sine', dur: 0.3, vol: 0.18 * v, delay: 0.03 });
 }
 function sfxHitConfirm(headshot) { // 내가 맞힘
   if (!sfxOn) return;
@@ -632,13 +647,18 @@ function sfxKill() { // 내가 처치: 올라가는 소리
   [659, 880, 1175].forEach((f, i) =>
     tone({ freq: f, type: 'triangle', dur: 0.18, vol: 0.24, delay: i * 0.08 }));
 }
-function sfxFreezeBoom(x, z) { // 빙결탄 폭발: 얼음 깨지는 소리
+function sfxFreezeBoom(x, z) { // 빙결탄 폭발: 큰 폭발음 + 얼음 깨지는 소리
   if (!sfxOn) return;
   const v = distVol(x, z);
   if (v <= 0.02) return;
-  noiseSfx({ dur: 0.4, vol: 0.32 * v, filterType: 'highpass', freq: 2800, freqEnd: 5200 });
+  // 폭발 본체: 낮은 쿵이 길게 울리고 잡음이 확 퍼진다
+  tone({ freq: 190, freqEnd: 38, type: 'sine', dur: 0.8, vol: 0.9 * v, hold: 0.1 });
+  tone({ freq: 95, freqEnd: 34, type: 'triangle', dur: 0.9, vol: 0.6 * v, hold: 0.12 });
+  noiseSfx({ dur: 0.7, vol: 0.75 * v, filterType: 'lowpass', freq: 3400, freqEnd: 120, hold: 0.12 });
+  // 얼음 파편이 튀는 고음 깨짐
+  noiseSfx({ dur: 0.45, vol: 0.4 * v, filterType: 'highpass', freq: 2800, freqEnd: 5200, delay: 0.02, hold: 0.08 });
   [2093, 1568, 1175].forEach((f, i) =>
-    tone({ freq: f, type: 'sine', dur: 0.3, vol: 0.14 * v, delay: i * 0.06 }));
+    tone({ freq: f, type: 'sine', dur: 0.35, vol: 0.2 * v, delay: 0.03 + i * 0.06 }));
 }
 function sfxFrozen() { // 내가 얼어붙음
   if (!sfxOn) return;
@@ -700,126 +720,16 @@ function sfxPickup(kind) {
   }
 }
 
-// ---- 배경음악 3곡 반복: bgm.mp3 -> 합성곡 2 -> 합성곡 3 -> bgm.mp3 ... ----
-let musicTrack = 0; // 0: bgm.mp3, 1: 눈송이 왈츠(합성), 2: 오로라 밤(합성)
-let synthTimer = null;
-let synthState = null;
-
-// 합성곡 정의: 코드 진행(주파수), 박자, 템포, 음색
-const SYNTH_TRACKS = {
-  1: { // 눈송이 왈츠: 3/4, 오르골 아르페지오
-    bpm: 132, beatsPerBar: 3, bars: 16, wave: 'sine', pluckVol: 0.16,
-    chords: [
-      [261.6, 329.6, 392.0], [220.0, 261.6, 329.6],
-      [174.6, 220.0, 261.6], [196.0, 246.9, 293.7],
-    ],
-    bass: [130.8, 110.0, 87.3, 98.0],
-    melody: [0, 2, 1, 2, 0, 2, 1, 2, 2, 1, 0, 1],
-  },
-  2: { // 오로라 밤: 4/4, 느린 패드 + 성긴 멜로디
-    bpm: 72, beatsPerBar: 4, bars: 8, wave: 'triangle', pluckVol: 0.13,
-    chords: [
-      [220.0, 261.6, 329.6], [174.6, 220.0, 261.6],
-      [261.6, 329.6, 392.0], [196.0, 246.9, 293.7],
-    ],
-    bass: [110.0, 87.3, 130.8, 98.0],
-    melody: [2, -1, 1, -1, 0, -1, 2, -1],
-  },
-};
-function synthNote(freq, at, dur, vol, type) {
-  const ctx = audioCtx;
-  if (!ctx) return;
-  const osc = ctx.createOscillator();
-  const gain = ctx.createGain();
-  osc.type = type;
-  osc.frequency.value = freq;
-  gain.gain.setValueAtTime(0, at);
-  gain.gain.linearRampToValueAtTime(vol, at + 0.02);
-  gain.gain.exponentialRampToValueAtTime(0.0001, at + dur);
-  osc.connect(gain); gain.connect(musicGain);
-  osc.start(at); osc.stop(at + dur + 0.05);
-  if (synthState) synthState.nodes.push(osc);
-}
-function scheduleSynthBar(track, barIdx, barStart) {
-  const beatSec = 60 / track.bpm;
-  const chord = track.chords[barIdx % track.chords.length];
-  const bass = track.bass[barIdx % track.bass.length];
-  // 베이스 (마디 첫 박)
-  synthNote(bass, barStart, beatSec * track.beatsPerBar * 0.95, 0.14, 'sine');
-  if (track.beatsPerBar === 3) {
-    // 왈츠: 1박 베이스, 2·3박 코드 아르페지오 + 오르골 멜로디
-    for (let beat = 0; beat < 3; beat++) {
-      chord.forEach((f, i) => {
-        synthNote(f * 2, barStart + beat * beatSec + i * beatSec / 3,
-          beatSec * 0.9, track.pluckVol * 0.7, track.wave);
-      });
-    }
-    const mIdx = track.melody[barIdx % track.melody.length];
-    if (mIdx >= 0) synthNote(chord[mIdx] * 4, barStart, beatSec * 1.6, track.pluckVol, 'sine');
-  } else {
-    // 패드 코드 (마디 내내) + 성긴 멜로디
-    chord.forEach((f) => synthNote(f * 2, barStart, beatSec * 4, 0.045, 'triangle'));
-    for (let beat = 0; beat < 4; beat++) {
-      const mIdx = track.melody[(barIdx * 4 + beat) % track.melody.length];
-      if (mIdx >= 0) {
-        synthNote(chord[mIdx] * 4, barStart + beat * beatSec, beatSec * 1.8, track.pluckVol, 'sine');
-      }
-    }
-  }
-}
-function startSynthTrack(idx) {
-  stopSynthTrack();
-  const ctx = ensureAudio();
-  if (!ctx) return;
-  const track = SYNTH_TRACKS[idx];
-  const barSec = (60 / track.bpm) * track.beatsPerBar;
-  synthState = {
-    track, bar: 0, nextBarAt: ctx.currentTime + 0.1,
-    endAt: ctx.currentTime + 0.1 + barSec * track.bars, nodes: [],
-  };
-  const tick = () => {
-    if (!synthState || !musicOn) return;
-    const nowT = ctx.currentTime;
-    while (synthState.bar < track.bars && synthState.nextBarAt < nowT + 0.35) {
-      scheduleSynthBar(track, synthState.bar, synthState.nextBarAt);
-      synthState.bar += 1;
-      synthState.nextBarAt += barSec;
-    }
-    if (nowT >= synthState.endAt) { nextMusicTrack(); return; }
-    synthTimer = setTimeout(tick, 120);
-  };
-  tick();
-}
-function stopSynthTrack() {
-  if (synthTimer) { clearTimeout(synthTimer); synthTimer = null; }
-  if (synthState) {
-    for (const n of synthState.nodes) { try { n.stop(); } catch { /* 이미 끝남 */ } }
-    synthState = null;
-  }
-}
-function playCurrentTrack() {
-  if (!musicOn) return;
-  ensureAudio();
-  if (musicTrack === 0) {
-    bgm.volume = 0.55;
-    bgm.play().catch(() => {});
-  } else if (!synthState) {
-    startSynthTrack(musicTrack); // 이미 재생 중이면 라운드가 바뀌어도 이어서 재생
-  }
-}
-function nextMusicTrack() {
-  musicTrack = (musicTrack + 1) % 3;
-  if (musicTrack === 0) bgm.currentTime = 0;
-  playCurrentTrack();
-}
-bgm.addEventListener('ended', () => { if (musicOn && musicTrack === 0) nextMusicTrack(); });
+// ---- 배경음악: 기존 bgm.mp3 한 곡만 무한 반복 ----
+bgm.loop = true;
 function startMusic() {
   if (!musicOn) return;
-  playCurrentTrack();
+  ensureAudio();
+  bgm.volume = 0.55;
+  if (bgm.paused) bgm.play().catch(() => {});
 }
 function stopMusic() {
   bgm.pause();
-  stopSynthTrack();
 }
 $('musicBtn').onclick = () => {
   musicOn = !musicOn;
@@ -927,12 +837,22 @@ function setupTouch() {
   const bind = (id, down, up) => {
     const el = $(id);
     el.addEventListener('touchstart', (e) => { e.preventDefault(); down(); }, { passive: false });
-    if (up) el.addEventListener('touchend', (e) => { e.preventDefault(); up(); }, { passive: false });
+    if (up) {
+      el.addEventListener('touchend', (e) => { e.preventDefault(); up(); }, { passive: false });
+      el.addEventListener('touchcancel', () => up(), { passive: false });
+    }
   };
   bind('btnThrow', () => { mouseDownAt = performance.now(); tryThrow('snow'); }, () => mouseDownAt = 0);
   bind('btnFreeze', () => tryThrow('freeze'));
   bind('btnJump', () => { keys['Space'] = true; setTimeout(() => keys['Space'] = false, 120); });
-  bind('btnCrouch', () => touchCrouch = !touchCrouch);
+  // 달리기: 누르고 있는 동안만 Shift 달리기와 동일하게 빠르게
+  bind('btnRun',
+    () => { touchRun = true; $('btnRun').classList.add('active'); },
+    () => { touchRun = false; $('btnRun').classList.remove('active'); });
+  bind('btnCrouch', () => {
+    touchCrouch = !touchCrouch;
+    $('btnCrouch').classList.toggle('active', touchCrouch);
+  });
   bind('sensPlus', () => adjustSensitivity(0.1));
   bind('sensMinus', () => adjustSensitivity(-0.1));
 }
@@ -1499,11 +1419,21 @@ function refreshLobby(count, maxPlayers) {
     blueBtn.classList.toggle('myTeam', state.team === 'blue');
     redBtn.textContent = '🔴 RED 팀' + (state.team === 'red' ? ' (내 팀)' : '');
     blueBtn.textContent = '🔵 BLUE 팀' + (state.team === 'blue' ? ' (내 팀)' : '');
-    // 인원 차이가 2명을 넘어 벌어지면 미리 비활성화 (최종 판정은 서버)
+    // 인원 차이가 2명을 넘어 벌어지는 이동은 막힌다 (최종 판정은 서버).
+    // 버튼을 disabled로 죽이면 이유를 모른 채 "안 눌린다"고 느끼므로,
+    // 흐리게만 표시하고 눌렀을 때 이유를 알려준다.
     const diffIf = (team) => Math.abs(
       (reds.length + (team === 'red' ? 1 : -1)) - (blues.length + (team === 'blue' ? 1 : -1)));
-    redBtn.disabled = state.team !== 'red' && diffIf('red') > 2;
-    blueBtn.disabled = state.team !== 'blue' && diffIf('blue') > 2;
+    const redBlocked = state.team !== 'red' && diffIf('red') > 2;
+    const blueBlocked = state.team !== 'blue' && diffIf('blue') > 2;
+    redBtn.disabled = false;
+    blueBtn.disabled = false;
+    redBtn.classList.toggle('blocked', redBlocked);
+    blueBtn.classList.toggle('blocked', blueBlocked);
+    $('teamSelectError').textContent = (redBlocked || blueBlocked)
+      ? '지금 RED ' + reds.length + '명 : BLUE ' + blues.length +
+        '명이라, 인원 차이가 2명을 넘어서 반대 팀으로 못 가요.'
+      : '';
   } else {
     $('teamSelect').classList.add('hidden');
     $('lobbyList').classList.remove('hidden');
@@ -1558,8 +1488,24 @@ $('joinBtn').onclick = async () => {
   } catch { $('menuError').textContent = '서버에 연결하지 못했어요. 잠시 뒤 다시 해 주세요.'; }
 };
 $('startBtn').onclick = () => wsSend({ t: 'start' });
-$('chooseRed').onclick = () => wsSend({ t: 'chooseTeam', team: 'red' });
-$('chooseBlue').onclick = () => wsSend({ t: 'chooseTeam', team: 'blue' });
+function chooseTeam(team) {
+  // 인원 차이 제한에 걸리면 서버에 보내기 전에 이유부터 알려준다
+  if (state.team && state.team !== team) {
+    const reds = rosterList.filter(p => p.team === 'red').length;
+    const blues = rosterList.filter(p => p.team === 'blue').length;
+    const diff = Math.abs(
+      (reds + (team === 'red' ? 1 : -1)) - (blues + (team === 'blue' ? 1 : -1)));
+    if (diff > 2) {
+      const msg = '인원 차이가 너무 벌어져서 그 팀으로 갈 수 없어요. (RED ' +
+        reds + '명 : BLUE ' + blues + '명)';
+      $('teamSelectError').textContent = msg;
+      return;
+    }
+  }
+  wsSend({ t: 'chooseTeam', team });
+}
+$('chooseRed').onclick = () => chooseTeam('red');
+$('chooseBlue').onclick = () => chooseTeam('blue');
 $('lobbyLeave').onclick = exitToMenu;
 $('exitBtn').onclick = exitToMenu;
 $('finalExit').onclick = exitToMenu;
@@ -1574,6 +1520,8 @@ function exitToMenu() {
   hideSpectate();
   clearMyBuffs();
   state.spectateId = 0; state.team = null; state.gameMode = 'survival';
+  rosterList = []; // 옛 방 명단이 남아 재입장 때 팀 버튼 판정을 흐리지 않게
+  touchRun = false; touchCrouch = false;
   $('killFeed').innerHTML = '';
   soloCleanup();
   stopMusic();
@@ -1782,7 +1730,7 @@ function updateMe(dt, now) {
   }
   const len = Math.hypot(fwd, strafe);
   if (len > 1) { fwd /= len; strafe /= len; }
-  const running = keys['ShiftLeft'] || keys['ShiftRight'];
+  const running = keys['ShiftLeft'] || keys['ShiftRight'] || touchRun;
   let speed = me.crouch ? 2.6 : running ? 8.2 : 5.4;
   if (hasBuff('speed', now)) speed *= 2; // 스피드 쿠키맨: 이동 속도 2배
   const sin = Math.sin(me.yaw), cos = Math.cos(me.yaw);
